@@ -3,14 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sonny's Tunnel – Interactive 3D (Intuiface)</title>
+<title>Sonny's Tunnel – Interactive 3D</title>
 <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
 <style>
-  /* TRANSPARENT BACKGROUND: nothing here paints a background, so the
-     Intuiface scene shows through behind the model. */
+  /* Transparent background so the Intuiface scene shows through */
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
                -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
-               -webkit-tap-highlight-color: transparent; }
+               -webkit-tap-highlight-color: transparent; font-family: sans-serif; }
   model-viewer { width: 100%; height: 100%; background: transparent; --poster-color: transparent; }
 
   /* Loading bar */
@@ -43,11 +42,31 @@
   }
   .hotspot[data-visibility-attribute]:not([data-visible]) { opacity: .35; }
 
-  /* Test toast (shows what was sent; turn off with DEBUG_TOAST = false) */
-  #toast { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(0,0,0,.8);
-           color: #fff; font: 600 13px sans-serif; padding: 8px 14px; border-radius: 6px; opacity: 0;
-           transition: opacity .25s; pointer-events: none; z-index: 20; }
-  #toast.show { opacity: 1; }
+  /* ---------- Info card + connecting line ---------- */
+  #lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
+  #line { stroke-width: 3; stroke-linecap: round; visibility: hidden; }
+  #dot  { visibility: hidden; }
+
+  #card {
+    position: absolute; top: 50%; transform: translateY(-50%); z-index: 6;
+    width: clamp(260px, 32vw, 420px); max-height: 80vh; overflow-y: auto; box-sizing: border-box;
+    -webkit-overflow-scrolling: touch; touch-action: pan-y;
+    background: #fff; color: #222; border-radius: 14px; padding: 22px 22px 24px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.35);
+    opacity: 0; pointer-events: none; transition: opacity .25s;
+  }
+  #card.open  { opacity: 1; pointer-events: auto; }
+  #card.left  { left: 24px; }
+  #card.right { right: 24px; }
+  #card .close {
+    position: absolute; top: 10px; right: 10px; width: 40px; height: 40px; border-radius: 50%;
+    border: 0; background: #eee; color: #333; font: 26px/40px sans-serif; text-align: center;
+    padding: 0; cursor: pointer;
+  }
+  #card img { display: block; width: 100%; border-radius: 8px; margin: 0 0 14px; }
+  #card h1  { margin: 0 44px 4px 0; font-size: 24px; line-height: 1.2; }
+  #card h2  { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: #666; }
+  #card p   { margin: 0 0 12px; font-size: 15px; line-height: 1.5; }
 
   /* ---------- Edit mode bar (only with ?edit=1) ---------- */
   #editbar { position: absolute; top: 0; left: 0; right: 0; padding: 10px 14px; background: #222; color: #fff;
@@ -59,7 +78,6 @@
 </head>
 <body>
 
-<!-- If the model is hosted elsewhere, replace src with the full https:// address of the .glb -->
 <model-viewer id="mv"
   src="Standard_45ft_Sonnys_Tunnel.glb"
   alt="Sonny's 45ft car wash tunnel"
@@ -75,10 +93,15 @@
   <div class="progress" slot="progress-bar"><div class="bar"></div></div>
 </model-viewer>
 
-<div id="toast"></div>
+<svg id="lines" aria-hidden="true">
+  <line id="line" x1="0" y1="0" x2="0" y2="0" stroke="#0d99ff"></line>
+  <circle id="dot" r="6" cx="0" cy="0" fill="#0d99ff"></circle>
+</svg>
+
+<div id="card" role="dialog" aria-live="polite"></div>
 
 <div id="editbar">
-  <strong>EDIT MODE: tap the model to add a hotspot</strong>
+  <strong>EDIT MODE: tap the model to add a hotspot (tap a hotspot to preview its card)</strong>
   <label>Color <input type="color" id="e-color" value="#0d99ff"></label>
   <label>Size
     <select id="e-size"><option value="32">Small</option><option value="44" selected>Medium</option><option value="60">Large</option><option value="80">Extra large</option></select>
@@ -92,54 +115,121 @@
 /* ===================================================================
    SETTINGS
 =================================================================== */
-/* How a hotspot tap reaches Intuiface. Both are on by default. */
-const SEND_VIA_LOCAL_NETWORK = true;   // Intuiface "Local Network Triggers" (HTTP call to the Player)
-const LOCAL_TRIGGER_URL = "http://127.0.0.1:8000/intuiface/sendMessage";   // confirm the port in Intuiface's docs
-const SEND_VIA_POSTMESSAGE   = true;   // also post the message to the page that contains this one
-
-const DEBUG_TOAST      = true;    // show a small "Sent: ..." notice on tap (set false for production)
 const HIDE_WHEN_BEHIND = false;   // false = hotspots are ALWAYS visible
 const DIM_WHEN_BEHIND  = false;   // true  = fade hotspots that are behind the model
+
+/* Optional: also tell Intuiface when a hotspot is opened (off by default). */
+const SEND_TO_INTUIFACE = false;
+const LOCAL_TRIGGER_URL = "http://127.0.0.1:8000/intuiface/sendMessage";
 
 const DEFAULTS = { color: "#0d99ff", size: 44, pulse: true, icon: "", labelMode: "always" };
 
 /* ===================================================================
-   HOTSPOTS: paste your list here (edit mode's "Copy hotspot list").
-   Each hotspot sends its "message" to Intuiface when tapped.
-   Use the name of the scene you want it to open, e.g. "Entrance".
-   (If "message" is missing, "scene" is used, then "label".)
-   Optional per hotspot: color, size, pulse, icon, labelMode
+   HOTSPOTS: edit the text here. Each hotspot opens a card with:
+     title     = header text
+     subtitle  = sub header text
+     body      = body text (use \n to start a new paragraph)
+     images    = list of image addresses, e.g. ["images/dryer.jpg"]
+   Also: label (text beside the dot), color, size, pulse, icon, labelMode.
+   position / normal are filled in automatically by edit mode (?edit=1).
 =================================================================== */
 const HOTSPOTS = [
 ];
 
 /* =================================================================== */
-const mv = document.getElementById('mv');
-const toast = document.getElementById('toast');
+const mv   = document.getElementById('mv');
+const card = document.getElementById('card');
+const lineEl = document.getElementById('line');
+const dotEl  = document.getElementById('dot');
 const EDIT = new URLSearchParams(location.search).has('edit');
 
-function showToast(text) {
-  if (!DEBUG_TOAST) return;
-  toast.textContent = text; toast.classList.add('show');
-  clearTimeout(showToast.t); showToast.t = setTimeout(() => toast.classList.remove('show'), 1600);
-}
+let openIdx = -1, activeEl = null, rafId = 0;
 
 function sendToIntuiface(msg) {
-  if (SEND_VIA_LOCAL_NETWORK) {
-    // A plain GET request. We don't need the response, so this avoids cross-origin read problems.
-    try { new Image().src = LOCAL_TRIGGER_URL + '?message=' + encodeURIComponent(msg) + '&_=' + Date.now(); } catch (e) {}
-  }
-  if (SEND_VIA_POSTMESSAGE) {
-    try { if (window.top && window.top !== window) window.top.postMessage(msg, '*'); } catch (e) {}
-    try { if (window.parent && window.parent !== window.top && window.parent !== window) window.parent.postMessage(msg, '*'); } catch (e) {}
-  }
-  console.log('Hotspot message sent:', msg);
-  showToast('Sent: ' + msg);
+  try { new Image().src = LOCAL_TRIGGER_URL + '?message=' + encodeURIComponent(msg) + '&_=' + Date.now(); } catch (e) {}
+  try { if (window.top && window.top !== window) window.top.postMessage(msg, '*'); } catch (e) {}
 }
 
+/* ---------- Card ---------- */
+function openCard(i, el) {
+  const h = HOTSPOTS[i], o = { ...DEFAULTS, ...h };
+  card.replaceChildren();
+
+  const x = document.createElement('button');
+  x.className = 'close'; x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', 'Close');
+  x.addEventListener('click', closeCard);
+  card.appendChild(x);
+
+  const imgs = h.images || (h.image ? [h.image] : []);
+  imgs.forEach(src => {
+    const im = document.createElement('img'); im.src = src; im.alt = ''; im.draggable = false;
+    im.addEventListener('load', updateLine);            // card height changes once images load
+    card.appendChild(im);
+  });
+  const title = h.title ?? h.label ?? '';
+  if (title)      { const e = document.createElement('h1'); e.textContent = title;      card.appendChild(e); }
+  if (h.subtitle) { const e = document.createElement('h2'); e.textContent = h.subtitle; card.appendChild(e); }
+  String(h.body || '').split('\n').filter(t => t.trim()).forEach(t => {
+    const p = document.createElement('p'); p.textContent = t; card.appendChild(p);
+  });
+
+  // Put the card on the opposite side of the screen from the hotspot
+  const r = el.getBoundingClientRect();
+  const onLeftHalf = (r.left + r.width / 2) < window.innerWidth / 2;
+  card.classList.toggle('right', onLeftHalf);
+  card.classList.toggle('left', !onLeftHalf);
+  card.classList.add('open');
+  card.scrollTop = 0;
+
+  lineEl.setAttribute('stroke', o.color);
+  dotEl.setAttribute('fill', o.color);
+  lineEl.style.visibility = dotEl.style.visibility = 'visible';
+
+  openIdx = i; activeEl = el;
+  cancelAnimationFrame(rafId); loop();
+
+  if (SEND_TO_INTUIFACE) sendToIntuiface(h.message ?? title ?? ('hotspot-' + (i + 1)));
+}
+
+function closeCard() {
+  openIdx = -1; activeEl = null;
+  card.classList.remove('open');
+  lineEl.style.visibility = dotEl.style.visibility = 'hidden';
+  cancelAnimationFrame(rafId);
+}
+
+/* Keep the line attached to the hotspot as the model rotates */
+function updateLine() {
+  if (openIdx < 0 || !activeEl) return;
+  const hr = activeEl.getBoundingClientRect();
+  const hx = hr.left + hr.width / 2, hy = hr.top + hr.height / 2;
+  const cr = card.getBoundingClientRect();
+  const tx = card.classList.contains('right') ? cr.left : cr.right;
+  const ty = cr.top + cr.height / 2;
+  const dx = tx - hx, dy = ty - hy, d = Math.hypot(dx, dy) || 1;
+  const rad = hr.width / 2 + 2;                          // start at the edge of the dot, not its center
+  lineEl.setAttribute('x1', hx + dx / d * rad); lineEl.setAttribute('y1', hy + dy / d * rad);
+  lineEl.setAttribute('x2', tx);                lineEl.setAttribute('y2', ty);
+  dotEl.setAttribute('cx', tx);                 dotEl.setAttribute('cy', ty);
+}
+function loop() { if (openIdx < 0) return; updateLine(); rafId = requestAnimationFrame(loop); }
+
+/* Close when tapping outside the card (but not when dragging to rotate the model) */
+let pd = null;
+document.addEventListener('pointerdown', e => { pd = { x: e.clientX, y: e.clientY }; });
+document.addEventListener('pointerup', e => {
+  if (!pd) return;
+  const moved = Math.hypot(e.clientX - pd.x, e.clientY - pd.y) > 8;
+  pd = null;
+  if (moved || openIdx < 0) return;
+  if (e.target.closest('#card') || e.target.closest('.hotspot') || e.target.closest('#editbar')) return;
+  closeCard();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeCard(); });
+
+/* ---------- Hotspots ---------- */
 function renderHotspot(h, i) {
   const o = { ...DEFAULTS, ...h };
-  const msg = h.message ?? h.scene ?? h.label ?? ('hotspot-' + (i + 1));
   const el = document.createElement('div');
   el.className = 'hotspot' + (o.pulse ? ' pulse' : '');
   el.slot = 'hotspot-' + i;
@@ -155,8 +245,7 @@ function renderHotspot(h, i) {
   }
   el.addEventListener('click', e => {
     e.preventDefault(); e.stopPropagation();
-    if (EDIT) { showToast('Edit mode: would send "' + msg + '"'); return; }
-    sendToIntuiface(msg);
+    if (openIdx === i) closeCard(); else openCard(i, el);
   });
   mv.appendChild(el);
   return el;
@@ -180,16 +269,17 @@ if (EDIT) {
     if (!down) return;
     const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6;   // ignore drags/rotations
     down = null;
-    if (moved || e.target.closest('.hotspot')) return;
+    if (moved || openIdx >= 0 || e.target.closest('.hotspot')) return;      // a tap while a card is open just closes it
     const hit = mv.positionAndNormalFromPoint(e.clientX, e.clientY);
     if (!hit) return;
-    const label = prompt('Label shown next to the hotspot (optional):');
-    if (label === null) return;
-    const message = prompt('Message to send to Intuiface (use the exact scene name, e.g. Entrance):', label || '');
-    if (!message) return;
+    const title = prompt('Header (title) for this hotspot:');
+    if (!title) return;
     const f = v => v.toFixed(3);
     const h = {
-      label, message,
+      label: title, title,
+      subtitle: 'Sub header goes here',
+      body: 'Description goes here.',
+      images: [],
       position: `${f(hit.position.x)} ${f(hit.position.y)} ${f(hit.position.z)}`,
       normal:   `${f(hit.normal.x)} ${f(hit.normal.y)} ${f(hit.normal.z)}`,
       color: document.getElementById('e-color').value,
@@ -198,7 +288,7 @@ if (EDIT) {
     };
     HOTSPOTS.push(h); nodes.push(renderHotspot(h, HOTSPOTS.length - 1));
   });
-  document.getElementById('undo').onclick = () => { HOTSPOTS.pop(); const n = nodes.pop(); if (n) n.remove(); };
+  document.getElementById('undo').onclick = () => { closeCard(); HOTSPOTS.pop(); const n = nodes.pop(); if (n) n.remove(); };
   document.getElementById('copy').onclick = () => {
     const text = 'const HOTSPOTS = ' + JSON.stringify(HOTSPOTS, null, 2) + ';';
     (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
