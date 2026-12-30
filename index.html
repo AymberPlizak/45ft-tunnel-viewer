@@ -278,7 +278,7 @@ function renderHotspot(h, i) {
   if (HIDE_WHEN_BEHIND || DIM_WHEN_BEHIND) el.dataset.visibilityAttribute = 'visible';
   el.style.setProperty('--c', o.color);
   el.style.setProperty('--s', o.size + 'px');
-  el.textContent = o.icon || String(i + 1);
+  el.textContent = o.icon || '';
   if (h.label && o.labelMode !== 'hidden') {
     const s = document.createElement('span'); s.className = 'label'; s.textContent = h.label; el.appendChild(s);
   }
