@@ -98,3 +98,243 @@
 
 <svg id="lines" aria-hidden="true">
   <line id="line" x1="0" y1="0" x2="0" y2="0" stroke="#0d99ff"></line>
+  <circle id="dot" r="6" cx="0" cy="0" fill="#0d99ff"></circle>
+</svg>
+
+<div id="card" role="dialog" aria-live="polite"></div>
+
+<div id="editbar">
+  <strong>EDIT MODE: tap the model to add a hotspot (tap a hotspot to preview its card)</strong>
+  <label>Color <input type="color" id="e-color" value="#0d99ff"></label>
+  <label>Size
+    <select id="e-size"><option value="32">Small</option><option value="44" selected>Medium</option><option value="60">Large</option><option value="80">Extra large</option></select>
+  </label>
+  <label><input type="checkbox" id="e-pulse" checked> Pulse</label>
+  <button id="undo">Undo last</button>
+  <button id="copy">Copy hotspot list</button>
+</div>
+
+<script>
+/* ===================================================================
+   SETTINGS
+=================================================================== */
+const HIDE_WHEN_BEHIND = false;   // false = hotspots are ALWAYS visible
+const DIM_WHEN_BEHIND  = false;   // true  = fade hotspots that are behind the model
+
+/* Optional: also tell Intuiface when a hotspot is opened (off by default). */
+const SEND_TO_INTUIFACE = false;
+const LOCAL_TRIGGER_URL = "http://127.0.0.1:8000/intuiface/sendMessage";
+
+const DEFAULTS = { color: "#0d99ff", size: 44, pulse: true, icon: "", labelMode: "always" };
+
+/* ===================================================================
+   HOTSPOTS: edit the text here. Each hotspot opens a card with:
+     title     = header text
+     subtitle  = sub header text
+     body      = body text (use \n to start a new paragraph)
+     images    = list of image addresses, e.g. ["images/dryer.jpg"]
+   Also: label (text beside the dot), color, size, pulse, icon, labelMode.
+   position / normal are filled in automatically by edit mode (?edit=1).
+=================================================================== */
+const HOTSPOTS = [
+  {
+    "label": "Reverse Compact Top Brush",
+    "title": "Reverse Compact Top Brush",
+    "subtitle": "Unmatched Cleaning Performance for Hard-to-Reach Areas",
+    "body": "Advanced control system adjusts instantly to conveyor speed for smoother, more accurate performance than time based systems.",
+    "images": [],
+    "position": "40.772 259.116 -1173.344",
+    "normal": "1.000 0.000 0.000",
+    "color": "#ffd200",
+    "size": 44,
+    "pulse": true
+  },
+  {
+    "label": "Wrap Around",
+    "title": "Wrap Around",
+    "subtitle": "Less Tuning. More Uptime. Cleaner Cars.",
+    "body": "Custom-engineered stabilizer and optimized fram geometry deliver more consistent vehicle contact. The result: cleaner cars, less maintenance. Combines optimized weldmont geometry with a longer air cylinder and custom engineered stabilizer for increased brush overlap on fronts and rears.",
+    "images": [],
+    "position": "195.775 129.214 -1332.712",
+    "normal": "-0.164 0.000 0.986",
+    "color": "#ffd200",
+    "size": 44,
+    "pulse": true
+  },
+  {
+    "label": "Blowers",
+    "title": "Blowers",
+    "subtitle": "Sonny's Mammoth Drying System features a compact blower that dries the side of a vehicle from the wheel to the top of the highest SUV. It's the ideal primary side-drying solution for short tunnels, as well as a perfect finishing dryer for high-volume locations.",
+    "body": "Description goes here.",
+    "images": [],
+    "position": "32.031 335.751 -1926.116",
+    "normal": "0.241 0.967 -0.082",
+    "color": "#ffd200",
+    "size": 44,
+    "pulse": true
+  }
+];
+
+/* =================================================================== */
+const mv   = document.getElementById('mv');
+const card = document.getElementById('card');
+const lineEl = document.getElementById('line');
+const dotEl  = document.getElementById('dot');
+const EDIT = new URLSearchParams(location.search).has('edit');
+
+let openIdx = -1, activeEl = null, rafId = 0;
+
+function sendToIntuiface(msg) {
+  try { new Image().src = LOCAL_TRIGGER_URL + '?message=' + encodeURIComponent(msg) + '&_=' + Date.now(); } catch (e) {}
+  try { if (window.top && window.top !== window) window.top.postMessage(msg, '*'); } catch (e) {}
+}
+
+/* ---------- Card ---------- */
+function openCard(i, el) {
+  const h = HOTSPOTS[i], o = { ...DEFAULTS, ...h };
+  card.replaceChildren();
+
+  const x = document.createElement('button');
+  x.className = 'close'; x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', 'Close');
+  x.addEventListener('click', closeCard);
+  card.appendChild(x);
+
+  const imgs = h.images || (h.image ? [h.image] : []);
+  imgs.forEach(src => {
+    const im = document.createElement('img'); im.src = src; im.alt = ''; im.draggable = false;
+    im.addEventListener('load', updateLine);            // card height changes once images load
+    card.appendChild(im);
+  });
+  const title = h.title ?? h.label ?? '';
+  if (title)      { const e = document.createElement('h1'); e.textContent = title;      card.appendChild(e); }
+  if (h.subtitle) { const e = document.createElement('h2'); e.textContent = h.subtitle; card.appendChild(e); }
+  String(h.body || '').split('\n').filter(t => t.trim()).forEach(t => {
+    const p = document.createElement('p'); p.textContent = t; card.appendChild(p);
+  });
+
+  // Put the card on the opposite side of the screen from the hotspot
+  const r = el.getBoundingClientRect();
+  const onLeftHalf = (r.left + r.width / 2) < window.innerWidth / 2;
+  card.classList.toggle('right', onLeftHalf);
+  card.classList.toggle('left', !onLeftHalf);
+  card.classList.add('open');
+  card.scrollTop = 0;
+
+  lineEl.setAttribute('stroke', o.color);
+  dotEl.setAttribute('fill', o.color);
+  lineEl.style.visibility = dotEl.style.visibility = 'visible';
+
+  openIdx = i; activeEl = el;
+  cancelAnimationFrame(rafId); loop();
+
+  if (SEND_TO_INTUIFACE) sendToIntuiface(h.message ?? title ?? ('hotspot-' + (i + 1)));
+}
+
+function closeCard() {
+  openIdx = -1; activeEl = null;
+  card.classList.remove('open');
+  lineEl.style.visibility = dotEl.style.visibility = 'hidden';
+  cancelAnimationFrame(rafId);
+}
+
+/* Keep the line attached to the hotspot as the model rotates */
+function updateLine() {
+  if (openIdx < 0 || !activeEl) return;
+  const hr = activeEl.getBoundingClientRect();
+  const hx = hr.left + hr.width / 2, hy = hr.top + hr.height / 2;
+  const cr = card.getBoundingClientRect();
+  const tx = card.classList.contains('right') ? cr.left : cr.right;
+  const ty = cr.top + cr.height / 2;
+  const dx = tx - hx, dy = ty - hy, d = Math.hypot(dx, dy) || 1;
+  const rad = hr.width / 2 + 2;                          // start at the edge of the dot, not its center
+  lineEl.setAttribute('x1', hx + dx / d * rad); lineEl.setAttribute('y1', hy + dy / d * rad);
+  lineEl.setAttribute('x2', tx);                lineEl.setAttribute('y2', ty);
+  dotEl.setAttribute('cx', tx);                 dotEl.setAttribute('cy', ty);
+}
+function loop() { if (openIdx < 0) return; updateLine(); rafId = requestAnimationFrame(loop); }
+
+/* Close when tapping outside the card (but not when dragging to rotate the model) */
+let pd = null;
+document.addEventListener('pointerdown', e => { pd = { x: e.clientX, y: e.clientY }; });
+document.addEventListener('pointerup', e => {
+  if (!pd) return;
+  const moved = Math.hypot(e.clientX - pd.x, e.clientY - pd.y) > 8;
+  pd = null;
+  if (moved || openIdx < 0) return;
+  if (e.target.closest('#card') || e.target.closest('.hotspot') || e.target.closest('#editbar')) return;
+  closeCard();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeCard(); });
+
+/* ---------- Hotspots ---------- */
+function renderHotspot(h, i) {
+  const o = { ...DEFAULTS, ...h };
+  const el = document.createElement('div');
+  el.className = 'hotspot' + (o.pulse ? ' pulse' : '');
+  el.slot = 'hotspot-' + i;
+  el.setAttribute('role', 'button');
+  el.dataset.position = h.position;
+  el.dataset.normal = h.normal;
+  if (HIDE_WHEN_BEHIND || DIM_WHEN_BEHIND) el.dataset.visibilityAttribute = 'visible';
+  el.style.setProperty('--c', o.color);
+  el.style.setProperty('--s', o.size + 'px');
+  el.textContent = o.icon || '';
+  if (h.label && o.labelMode !== 'hidden') {
+    const s = document.createElement('span'); s.className = 'label'; s.textContent = h.label; el.appendChild(s);
+  }
+  el.addEventListener('click', e => {
+    e.preventDefault(); e.stopPropagation();
+    if (openIdx === i) closeCard(); else openCard(i, el);
+  });
+  mv.appendChild(el);
+  return el;
+}
+const nodes = HOTSPOTS.map(renderHotspot);
+
+/* Loading progress */
+mv.addEventListener('progress', e => {
+  const bar = mv.querySelector('.bar'), wrap = mv.querySelector('.progress');
+  if (!bar) return;
+  bar.style.width = (e.detail.totalProgress * 100) + '%';
+  if (e.detail.totalProgress === 1) wrap.classList.add('done');
+});
+
+/* ---------- Edit mode ---------- */
+if (EDIT) {
+  document.getElementById('editbar').style.display = 'flex';
+  let down = null;
+  mv.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; });
+  mv.addEventListener('pointerup', e => {
+    if (!down) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6;   // ignore drags/rotations
+    down = null;
+    if (moved || openIdx >= 0 || e.target.closest('.hotspot')) return;      // a tap while a card is open just closes it
+    const hit = mv.positionAndNormalFromPoint(e.clientX, e.clientY);
+    if (!hit) return;
+    const title = prompt('Header (title) for this hotspot:');
+    if (!title) return;
+    const f = v => v.toFixed(3);
+    const h = {
+      label: title, title,
+      subtitle: 'Sub header goes here',
+      body: 'Description goes here.',
+      images: [],
+      position: `${f(hit.position.x)} ${f(hit.position.y)} ${f(hit.position.z)}`,
+      normal:   `${f(hit.normal.x)} ${f(hit.normal.y)} ${f(hit.normal.z)}`,
+      color: document.getElementById('e-color').value,
+      size:  Number(document.getElementById('e-size').value),
+      pulse: document.getElementById('e-pulse').checked
+    };
+    HOTSPOTS.push(h); nodes.push(renderHotspot(h, HOTSPOTS.length - 1));
+  });
+  document.getElementById('undo').onclick = () => { closeCard(); HOTSPOTS.pop(); const n = nodes.pop(); if (n) n.remove(); };
+  document.getElementById('copy').onclick = () => {
+    const text = 'const HOTSPOTS = ' + JSON.stringify(HOTSPOTS, null, 2) + ';';
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+      .then(() => alert('Copied. Paste it over the HOTSPOTS list in the file.'))
+      .catch(() => prompt('Copy this:', text));
+  };
+}
+</script>
+</body>
+</html>
