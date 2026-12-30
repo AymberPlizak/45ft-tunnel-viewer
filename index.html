@@ -39,9 +39,9 @@
   ..pulse::after { animation-delay: 1s; }
   @keyframes pulse { 0% { transform: scale(1); opacity: .65; } 100% { transform: scale(2.6); opacity: 0; } }
   . .label {
-    position: absolute; left: calc(var(--s) + 8px); top: 50%; transform: translateY(-50%);
+    position: absolute; left: 50%; bottom: calc(100% + 6px); top: auto; transform: translateX(-50%); z-index: 2;
     white-space: nowrap; background: #fff; color: #222; font: 400 11px/1 "Montserrat", sans-serif;
-    padding: 8px 10px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.25); pointer-events: none;
+    padding: 4px 8px; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.25); pointer-events: none;
   }
   .[data-visibility-attribute]:not([data-visible]) { opacity: .35; }
 
